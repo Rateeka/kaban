@@ -1,0 +1,48 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isTeamMember(teamId) {
+      // Use get() for existing teams
+      return isAuthenticated() && 
+        request.auth.uid in get(/databases/$(database)/documents/teams/$(teamId)).data.members;
+    }
+
+    function isTeamMemberAfter(teamId) {
+      // Use getAfter() for teams being created in the same batch
+      return isAuthenticated() && 
+        request.auth.uid in getAfter(/databases/$(database)/documents/teams/$(teamId)).data.members;
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && request.auth.uid == userId;
+    }
+
+    match /teams/{teamId} {
+      allow create: if isAuthenticated() && request.resource.data.ownerID == request.auth.uid;
+      allow read: if isAuthenticated() && request.auth.uid in resource.data.members;
+      allow update, delete: if isAuthenticated() && request.auth.uid == resource.data.ownerID;
+
+      match /boards/{boardId} {
+        allow read, update: if isTeamMember(teamId);
+        allow delete: if isAuthenticated() && request.auth.uid == get(/databases/$(database)/documents/teams/$(teamId)).data.ownerID;
+        allow create: if isTeamMember(teamId) || isTeamMemberAfter(teamId);
+        
+        match /columns/{columnId} {
+          allow read, update, delete: if isTeamMember(teamId);
+          allow create: if isTeamMember(teamId) || isTeamMemberAfter(teamId);
+          
+          match /tasks/{taskId} {
+            allow read, write: if isTeamMember(teamId);
+          }
+        }
+      }
+    }
+  }
+}
